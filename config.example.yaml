@@ -1,0 +1,118 @@
+# ── clientScraper Configuration Template ─────────────────────────────────────
+#
+# Copy this file to config.yaml and customize for your target markets.
+#
+#   cp config.example.yaml config.yaml
+#   python main.py --config config.yaml
+#
+# All fields shown here are optional — the scraper uses sensible defaults.
+# You can also override most settings via CLI flags:
+#   python main.py --city "Milan, IT" --category "Pizzerie" --max 100 --visible
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+# ── Target Cities ──────────────────────────────────────────────────────────
+# Each city+category combination generates one search.
+# Format: "City, State/Province" or "City, Region" (use the format that works
+#         best on Google Maps for your locale).
+#
+# For Italian targets, use the province code:
+#   "Milan, MI"   "Rome, RM"    "Naples, NA"
+#   "Turin, TO"   "Florence, FI" "Bologna, BO"
+#
+# For US targets, use the state abbreviation:
+#   "Austin, TX"   "Miami, FL"   "Seattle, WA"
+#   "Denver, CO"   "Phoenix, AZ" "Nashville, TN"
+
+cities:
+  # Start small — 1-3 cities is plenty to validate
+  # - "Torino, TO"
+  - "Milan, MI"
+  # - "Rome, RM"
+  # - "Austin, TX"
+  # - "Miami, FL"
+
+
+# ── Business Categories ────────────────────────────────────────────────────
+# These are searched as "<category> in <city>" on Google Maps.
+#
+# Category naming matters: use the exact phrasing that Google Maps expects.
+# Try searching manually first: "maps.google.com" → search for the category
+# in your target city. Use whatever Google Maps auto-completes.
+#
+# Italian hospitality categories (hint: website links are hidden in cards
+# for these — the scraper now click-throughs to the detail panel):
+#   "Bar"           "Ristorante"     "Pizzeria"
+#   "Gelateria"     "Panetteria"     "Caffetteria"
+#   "Pub"           "Pasticceria"    "Hotel"
+#
+# US trades (high no-website rate):
+#   "plumbers"      "electricians"   "hvac"
+#   "roofers"       "painters"       "landscapers"
+#   "general contractors"            "tree service"
+#   "pest control"  "masonry"        "concrete contractors"
+#
+# Personal services:
+#   "hair salons"    "barbers"       "nail salons"
+#   "pet grooming"   "massage therapy"              "auto repair"
+#
+# Professional services (higher budget, longer sales cycle):
+#   "dentists"       "lawyers"        "accountants"
+#   "insurance agents"                "real estate agents"
+
+categories:
+  # TIER 1: Trades — highest no-website rate, best conversion
+  - "Bar"
+  - "Ristorante"
+  - "Pizzeria"
+  - "Gelateria"
+  - "Panetteria"
+  - "Caffetteria"
+  - "Pub"
+  - "Pasticceria"
+  - "Hotel"
+
+  # TIER 2: Personal services
+  # - "hair salons"
+  # - "auto repair"
+  # - "barbers"
+
+  # TIER 3: Professional services
+  # - "dentists"
+  # - "lawyers"
+
+
+# ── Scraper Settings ───────────────────────────────────────────────────────
+scraper:
+  # How many businesses to pull per category+city search.
+  # Higher = more leads but slower (each result requires a card click for
+  # website extraction when the website is hidden in the sidebar panel).
+  max_results_per_search: 50
+
+  # Run headless (invisible browser). Set to false during development to
+  # watch what the scraper is doing. Override with --visible on CLI.
+  headless: true
+
+  # Artificial delay (milliseconds) between Playwright actions.
+  # Helps mimic human behavior and avoid Google's rate limiting.
+  # Default: 200-300ms. Increase to 500-1000 if you get blocked.
+  slow_mo_ms: 200
+
+  # Pause (milliseconds) between scrolls when loading more results.
+  # The scraper scrolls the results sidebar to trigger infinite load.
+  scroll_pause_ms: 1000
+
+  # Maximum number of scroll attempts per search.
+  # Prevents infinite scrolling if results keep loading forever.
+  max_scroll_attempts: 20
+
+
+# ── Output Settings ────────────────────────────────────────────────────────
+output:
+  # Output format: "csv" (opens in any spreadsheet / dashboard.html)
+  #                "json" (better for programmatic processing)
+  format: csv
+
+  # Directory where export files are written.
+  # Files are named: leads_<YYYYMMDD_HHMMSS>.csv
+  dir: output/

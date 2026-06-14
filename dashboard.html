@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>clientScraper — Lead Dashboard</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #242838;
+    --border: #2e3348;
+    --text: #e4e6f0;
+    --text-dim: #8b8fa7;
+    --accent: #6c5ce7;
+    --accent2: #a29bfe;
+    --green: #00b894;
+    --yellow: #fdcb6e;
+    --orange: #e17055;
+    --red: #d63031;
+    --blue: #0984e3;
+    --font: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 24px;
+  }
+
+  /* ── Layout ── */
+  .app { max-width: 1440px; margin: 0 auto; }
+
+  /* ── Header ── */
+  .header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 28px; flex-wrap: wrap; gap: 16px;
+  }
+  .header h1 {
+    font-size: 22px; font-weight: 700;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .header h1 span.logo {
+    background: var(--accent); color: #fff;
+    width: 34px; height: 34px; border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 16px; font-weight: 700;
+  }
+  .header-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+  /* ── File Drop Zone ── */
+  .drop-zone {
+    border: 2px dashed var(--border); border-radius: 12px;
+    padding: 48px 32px; text-align: center; cursor: pointer;
+    transition: all .2s; background: var(--surface);
+    margin-bottom: 24px;
+  }
+  .drop-zone:hover, .drop-zone.dragover {
+    border-color: var(--accent); background: var(--surface2);
+  }
+  .drop-zone.has-data { display: none; }
+  .drop-zone .icon { font-size: 40px; margin-bottom: 12px; }
+  .drop-zone p { color: var(--text-dim); font-size: 14px; }
+  .drop-zone .browse-btn {
+    display: inline-block; margin-top: 12px; padding: 8px 20px;
+    background: var(--accent); color: #fff; border-radius: 8px;
+    font-size: 13px; font-weight: 600; cursor: pointer; border: none;
+    transition: background .15s;
+  }
+  .drop-zone .browse-btn:hover { background: var(--accent2); }
+
+  /* ── File Info Bar ── */
+  .file-bar {
+    display: none; align-items: center; justify-content: space-between;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 18px; margin-bottom: 20px;
+    font-size: 13px; flex-wrap: wrap; gap: 10px;
+  }
+  .file-bar.visible { display: flex; }
+  .file-bar .file-name { color: var(--accent2); font-weight: 600; }
+  .file-bar .lead-count { color: var(--text-dim); }
+  .file-bar .close-btn {
+    background: none; border: none; color: var(--text-dim); cursor: pointer;
+    font-size: 18px; padding: 0 4px;
+  }
+  .file-bar .close-btn:hover { color: var(--red); }
+
+  /* ── Stats Grid ── */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .stat-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px;
+  }
+  .stat-card .label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); margin-bottom: 4px; }
+  .stat-card .value { font-size: 24px; font-weight: 700; }
+  .stat-card .sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+  .stat-card.total .value { color: var(--accent2); }
+  .stat-card.hot .value { color: var(--red); }
+  .stat-card.warm .value { color: var(--orange); }
+  .stat-card.ghost .value { color: var(--green); }
+  .stat-card.fb .value { color: var(--blue); }
+
+  /* ── Filters ── */
+  .filters {
+    display: flex; gap: 10px; margin-bottom: 16px;
+    flex-wrap: wrap; align-items: center;
+  }
+  .filters label { font-size: 12px; color: var(--text-dim); }
+  .filters select, .filters input {
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--text); border-radius: 8px; padding: 8px 12px;
+    font-size: 13px; font-family: inherit;
+  }
+  .filters select:focus, .filters input:focus { outline: none; border-color: var(--accent); }
+  .filters .search-input { min-width: 200px; }
+  .filters .clear-btn {
+    background: none; border: 1px solid var(--border); color: var(--text-dim);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer; font-size: 12px;
+  }
+  .filters .clear-btn:hover { border-color: var(--red); color: var(--red); }
+  .filter-count { font-size: 12px; color: var(--text-dim); margin-left: auto; }
+
+  /* ── Segment Legend ── */
+  .legend {
+    display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;
+    padding: 12px 16px; background: var(--surface); border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .legend-item { font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 3px; }
+
+  /* ── Table ── */
+  .table-wrap {
+    overflow-x: auto; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface);
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 900px; }
+  thead { position: sticky; top: 0; z-index: 2; }
+  th {
+    background: var(--surface2); padding: 10px 12px; text-align: left;
+    font-weight: 600; font-size: 11px; text-transform: uppercase;
+    letter-spacing: .4px; color: var(--text-dim); cursor: pointer;
+    white-space: nowrap; user-select: none; border-bottom: 1px solid var(--border);
+    position: relative;
+  }
+  th:hover { color: var(--text); }
+  th .sort-icon { margin-left: 4px; font-size: 10px; }
+  th.sorted { color: var(--accent2); }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr:hover td { background: rgba(108, 92, 231, .06); }
+  tr:last-child td { border-bottom: none; }
+
+  /* ── Score Badge ── */
+  .score-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 24px; border-radius: 6px; font-weight: 700;
+    font-size: 12px; font-family: var(--font);
+  }
+  .score-hot { background: rgba(214, 48, 49, .2); color: var(--red); }
+  .score-warm { background: rgba(225, 112, 85, .2); color: var(--orange); }
+  .score-mid { background: rgba(253, 203, 110, .15); color: var(--yellow); }
+  .score-cold { background: rgba(139, 143, 167, .12); color: var(--text-dim); }
+
+  /* ── Segment Badge ── */
+  .seg-badge {
+    display: inline-block; padding: 2px 8px; border-radius: 4px;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .seg-A { background: rgba(0, 184, 148, .15); color: var(--green); }
+  .seg-B { background: rgba(9, 132, 227, .15); color: var(--blue); }
+  .seg-C { background: rgba(253, 203, 110, .15); color: var(--yellow); }
+  .seg-D { background: rgba(225, 112, 85, .15); color: var(--orange); }
+  .seg-H { background: rgba(108, 92, 231, .12); color: var(--accent2); }
+  .seg-default { background: rgba(139, 143, 167, .1); color: var(--text-dim); }
+
+  /* ── Status Badge ── */
+  .status-dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    margin-right: 6px; vertical-align: middle;
+  }
+  .status-none { background: var(--green); }
+  .status-facebook { background: var(--blue); }
+  .status-instagram { background: var(--orange); }
+  .status-has_site { background: var(--text-dim); }
+
+  /* ── Links ── */
+  td a { color: var(--accent2); text-decoration: none; }
+  td a:hover { text-decoration: underline; }
+  .phone-link { color: var(--green); cursor: pointer; font-family: var(--font); font-size: 12px; }
+  .phone-link:hover { text-decoration: underline; }
+  .action-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 4px 10px; border-radius: 6px; font-size: 11px;
+    font-weight: 600; cursor: pointer; border: none; transition: all .15s;
+  }
+  .action-btn.call { background: rgba(0, 184, 148, .12); color: var(--green); }
+  .action-btn.call:hover { background: rgba(0, 184, 148, .25); }
+  .action-btn.site { background: rgba(9, 132, 227, .12); color: var(--blue); }
+  .action-btn.site:hover { background: rgba(9, 132, 227, .25); }
+  .action-btn.copy { background: rgba(253, 203, 110, .1); color: var(--yellow); }
+  .action-btn.copy:hover { background: rgba(253, 203, 110, .2); }
+
+  /* ── Toast ── */
+  .toast {
+    position: fixed; bottom: 24px; right: 24px;
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 20px; font-size: 13px;
+    box-shadow: 0 8px 32px rgba(0,0,0,.4);
+    opacity: 0; transform: translateY(12px); transition: all .25s;
+    pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+
+  /* ── Empty ── */
+  .empty-state {
+    text-align: center; padding: 48px 24px; color: var(--text-dim);
+  }
+  .empty-state .icon { font-size: 48px; margin-bottom: 12px; }
+
+  /* ── Responsive ── */
+  @media (max-width: 640px) {
+    body { padding: 12px; }
+    .header h1 { font-size: 18px; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    th, td { padding: 6px 8px; font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Header -->
+  <div class="header">
+    <h1><span class="logo">CS</span> clientScraper</h1>
+    <div class="header-controls">
+      <label style="font-size:12px;color:var(--text-dim);">📁 Load CSV:</label>
+      <input type="file" id="fileInput" accept=".csv" style="display:none;">
+      <button class="browse-btn" onclick="document.getElementById('fileInput').click()">Choose File</button>
+    </div>
+  </div>
+
+  <!-- Drop Zone -->
+  <div class="drop-zone" id="dropZone">
+    <div class="icon">📂</div>
+    <p><strong>Drop your CSV here</strong> or click to browse</p>
+    <p style="font-size:12px;margin-top:6px;">Exported from <code>python main.py</code></p>
+    <button class="browse-btn" onclick="document.getElementById('fileInput').click()">Browse Files</button>
+  </div>
+
+  <!-- File Bar -->
+  <div class="file-bar" id="fileBar">
+    <span>📄 <span class="file-name" id="fileName">—</span> <span class="lead-count" id="leadCount"></span></span>
+    <button class="close-btn" onclick="resetDashboard()" title="Remove file">✕</button>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats" id="statsRow"></div>
+
+  <!-- Legend -->
+  <div class="legend" id="legend"></div>
+
+  <!-- Filters -->
+  <div class="filters">
+    <input class="search-input" id="searchInput" placeholder="🔍 Search name, phone, address…" oninput="filterTable()">
+    <select id="filterSegment" onchange="filterTable()">
+      <option value="">All segments</option>
+    </select>
+    <select id="filterCategory" onchange="filterTable()">
+      <option value="">All categories</option>
+    </select>
+    <select id="filterStatus" onchange="filterTable()">
+      <option value="">All statuses</option>
+      <option value="none">No website</option>
+      <option value="facebook">Facebook-only</option>
+      <option value="instagram">Instagram-only</option>
+      <option value="has_site">Has website</option>
+    </select>
+    <button class="clear-btn" onclick="clearFilters()">Clear filters</button>
+    <span class="filter-count" id="filterCount"></span>
+  </div>
+
+  <!-- Table -->
+  <div class="table-wrap" id="tableWrap">
+    <div class="empty-state" id="emptyState">
+      <div class="icon">📊</div>
+      <p>Load a CSV to view leads</p>
+      <p style="font-size:12px;margin-top:4px;">Run <code>python main.py</code> first to generate one</p>
+    </div>
+    <table id="leadTable" style="display:none;">
+      <thead id="tableHead"></thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+// ── State ──
+let data = [];
+let filtered = [];
+let sortCol = null;
+let sortAsc = true;
+
+const SEGMENT_LABELS = {
+  'A': 'No Website', 'B': 'Facebook-Only', 'C': 'Outdated Site',
+  'D': 'Mobile Wreck', 'E': 'Slow Death', 'F': 'SEO Ghost',
+  'G': 'No CTA', 'H': 'Has Site', 'I': 'No HTTPS',
+};
+const SEGMENT_COLORS = {
+  'A': '#00b894', 'B': '#0984e3', 'C': '#fdcb6e', 'D': '#e17055',
+  'E': '#d63031', 'F': '#6c5ce7', 'G': '#8b8fa7', 'H': '#a29bfe', 'I': '#fd79a8',
+};
+
+// Required columns for the dashboard to work
+const REQUIRED_COLS = ['business_name', 'lead_score', 'website_status'];
+
+// ── File Loading ──
+document.getElementById('fileInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (file) loadCSV(file);
+});
+
+const dropZone = document.getElementById('dropZone');
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  const file = e.dataTransfer.files[0];
+  if (file) {
+    if (!file.name.endsWith('.csv')) {
+      showToast('⚠️ Please use a .csv file');
+      return;
+    }
+    loadCSV(file);
+  }
+});
+
+function loadCSV(file) {
+  console.log('[clientScraper] Loading CSV:', file.name, `(${(file.size/1024).toFixed(1)}KB)`);
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      parseCSV(e.target.result);
+      document.getElementById('fileName').textContent = file.name;
+      document.getElementById('fileBar').classList.add('visible');
+      dropZone.classList.add('has-data');
+    } catch (err) {
+      console.error('[clientScraper] Parse error:', err);
+      showToast('❌ Failed to parse CSV: ' + err.message);
+    }
+  };
+  reader.onerror = () => showToast('❌ Failed to read file');
+  reader.readAsText(file);
+}
+
+function parseCSV(text) {
+  // ── Split into lines (handle \r\n, \n, \r) ──
+  const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  if (lines.length < 2) throw new Error('CSV is empty');
+
+  // ── Parse header ──
+  const rawHeaders = parseCSVLine(lines[0]);
+  if (rawHeaders.length < 2) throw new Error('CSV has fewer than 2 columns');
+  
+  // Normalize headers: lowercase, trim, replace spaces with underscores
+  const headers = rawHeaders.map(h => h.trim().toLowerCase().replace(/\s+/g, '_'));
+  console.log('[clientScraper] Detected columns:', headers);
+
+  // Check required columns
+  const missing = REQUIRED_COLS.filter(c => !headers.includes(c));
+  if (missing.length > 0) {
+    console.warn('[clientScraper] Missing expected columns:', missing);
+    showToast('⚠️ Missing columns: ' + missing.join(', ') + '. Some features may not work.');
+  }
+
+  // ── Parse rows ──
+  const rows = [];
+  let parseErrors = 0;
+
+  for (let i = 1; i < lines.length; i++) {
+    const raw = lines[i].trim();
+    if (!raw) continue; // skip empty lines
+
+    try {
+      const vals = parseCSVLine(raw);
+      if (vals.length < 1) continue;
+
+      const row = {};
+      headers.forEach((h, idx) => {
+        const rawVal = (vals[idx] || '').trim();
+        
+        // Skip null placeholders
+        if (rawVal === '' || rawVal === 'NULL' || rawVal === 'null' || rawVal === 'NA') {
+          row[h] = '';
+          return;
+        }
+
+        // Try numeric parsing (skip known text fields)
+        const textFields = ['phone', 'website', 'address', 'business_name', 'segment', 'place_id', 'website_status'];
+        if (!textFields.includes(h)) {
+          // Handle both "4.5" and "4,5" decimal formats
+          const normalized = rawVal.replace(',', '.');
+          const num = parseFloat(normalized);
+          if (!isNaN(num) && normalized !== '') {
+            row[h] = num;
+            return;
+          }
+        }
+        row[h] = rawVal;
+      });
+      rows.push(row);
+    } catch (e) {
+      parseErrors++;
+      if (parseErrors <= 3) console.warn(`[clientScraper] Row ${i} skipped:`, e.message);
+    }
+  }
+
+  if (rows.length === 0) throw new Error('No valid data rows found in CSV');
+
+  console.log(`[clientScraper] Parsed ${rows.length} leads (${parseErrors} errors)`);
+  data = rows;
+  applyData();
+}
+
+function parseCSVLine(line) {
+  const result = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      // Check for escaped quotes ""
+      if (i + 1 < line.length && line[i + 1] === '"') {
+        current += '"';
+        i++; // skip next quote
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current);
+  return result;
+}
+
+// ── Render ──
+function applyData() {
+  const segmentCounts = {};
+  let ghostCount = 0, fbCount = 0, hasSiteCount = 0, instaCount = 0;
+  let hotCount = 0, warmCount = 0;
+  const categories = new Set();
+
+  data.forEach((d, idx) => {
+    // Segment: extract first letter from "A — Ghost — No Website" or similar
+    const seg = String(d.segment || d.Segment || '?').trim();
+    const segLetter = seg ? seg[0].toUpperCase() : '?';
+    segmentCounts[segLetter] = (segmentCounts[segLetter] || 0) + 1;
+
+    // Website status (handle both lowercase and any case)
+    const ws = String(d.website_status || d.Website_Status || '').toLowerCase().trim();
+    if (ws === 'none' || ws === '') ghostCount++;
+    else if (ws === 'facebook') fbCount++;
+    else if (ws === 'instagram') instaCount++;
+    else if (ws === 'has_site') hasSiteCount++;
+
+    // Score
+    const score = Number(d.lead_score || d.Lead_Score || 0);
+    if (score >= 90) hotCount++;
+    else if (score >= 50) warmCount++;
+
+    // Category
+    const cat = d.category || d.Category || '';
+    if (cat) categories.add(cat);
+  });
+
+  console.log(`[clientScraper] Stats: ${data.length} total, ${ghostCount} no-site, ${fbCount} facebook, ${hotCount} hot`);
+
+  // ── Stats ──
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stat-card total">
+      <div class="label">Total Leads</div>
+      <div class="value">${data.length}</div>
+    </div>
+    <div class="stat-card hot">
+      <div class="label">🔥 Hot</div>
+      <div class="value">${hotCount}</div>
+      <div class="sub">score ≥ 90</div>
+    </div>
+    <div class="stat-card warm">
+      <div class="label">🔥 Warm</div>
+      <div class="value">${warmCount}</div>
+      <div class="sub">score 50–89</div>
+    </div>
+    <div class="stat-card ghost">
+      <div class="label">👻 No Website</div>
+      <div class="value">${ghostCount}</div>
+      <div class="sub">${data.length ? Math.round(ghostCount / data.length * 100) : 0}% of total</div>
+    </div>
+    <div class="stat-card fb">
+      <div class="label">📘 Facebook-Only</div>
+      <div class="value">${fbCount}</div>
+    </div>
+  `;
+
+  // ── Legend ──
+  const segLetters = Object.keys(segmentCounts).sort((a, b) => {
+    const order = ['A','B','C','D','E','F','G','H','I'];
+    return (order.indexOf(a) - order.indexOf(b));
+  });
+  document.getElementById('legend').innerHTML = segLetters.map(s => `
+    <span class="legend-item">
+      <span class="legend-dot" style="background:${SEGMENT_COLORS[s] || '#8b8fa7'}"></span>
+      ${SEGMENT_LABELS[s] || 'Unknown (' + s + ')'}: ${segmentCounts[s]}
+    </span>
+  `).join('') || '<span class="legend-item" style="color:var(--text-dim)">No segment data</span>';
+
+  // ── Filter dropdowns ──
+  const segSelect = document.getElementById('filterSegment');
+  segSelect.innerHTML = '<option value="">All segments</option>' +
+    segLetters.map(s => `<option value="${s}">${SEGMENT_LABELS[s] || s} (${segmentCounts[s]})</option>`).join('');
+
+  const catSelect = document.getElementById('filterCategory');
+  catSelect.innerHTML = '<option value="">All categories</option>' +
+    Array.from(categories).sort().map(c => `<option value="${c}">${c}</option>`).join('');
+
+  renderTable();
+}
+
+// ── Table Rendering ──
+const COLUMNS = [
+  { key: 'lead_score', label: 'Score', width: '60px' },
+  { key: 'segment', label: 'Segment', width: '160px' },
+  { key: 'business_name', label: 'Business Name', width: 'auto' },
+  { key: 'category', label: 'Category', width: '110px' },
+  { key: 'city', label: 'City', width: '110px' },
+  { key: 'address', label: 'Address', width: '200px' },
+  { key: 'phone', label: 'Phone', width: '150px' },
+  { key: 'website_status', label: 'Website', width: '100px' },
+  { key: 'rating', label: 'Rating', width: '70px' },
+  { key: 'reviews', label: 'Reviews', width: '80px' },
+  { key: 'actions', label: 'Actions', width: '140px' },
+];
+
+function renderTable() {
+  filterTable();
+}
+
+function filterTable() {
+  const search = document.getElementById('searchInput').value.toLowerCase().trim();
+  const segFilter = document.getElementById('filterSegment').value;
+  const catFilter = document.getElementById('filterCategory').value;
+  const statusFilter = document.getElementById('filterStatus').value;
+
+  // Guard: no data loaded yet
+  if (!data || data.length === 0) return;
+
+  filtered = data.filter(d => {
+    if (search) {
+      const haystack = String(d.business_name || d.Business_Name || '') + ' '
+        + String(d.phone || d.Phone || '') + ' '
+        + String(d.address || d.Address || '') + ' '
+        + String(d.city || d.City || '');
+      if (!haystack.toLowerCase().includes(search)) return false;
+    }
+    if (segFilter) {
+      const seg = String(d.segment || d.Segment || '?').trim();
+      const segLetter = seg ? seg[0].toUpperCase() : '?';
+      if (segLetter !== segFilter) return false;
+    }
+    if (catFilter) {
+      const cat = String(d.category || d.Category || '');
+      if (cat !== catFilter) return false;
+    }
+    if (statusFilter) {
+      const ws = String(d.website_status || d.Website_Status || '').toLowerCase().trim();
+      if (ws !== statusFilter) return false;
+    }
+    return true;
+  });
+
+  // Sort
+  if (sortCol && sortCol !== 'actions') {
+    filtered.sort((a, b) => {
+      const va = a[sortCol] ?? '';
+      const vb = b[sortCol] ?? '';
+      let cmp = 0;
+      if (typeof va === 'number' && typeof vb === 'number') {
+        cmp = va - vb;
+      } else {
+        cmp = String(va).localeCompare(String(vb), undefined, { numeric: true });
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+  }
+
+  document.getElementById('filterCount').textContent = `${filtered.length} of ${data.length} leads`;
+
+  // Build table
+  const hasData = filtered.length > 0;
+  document.getElementById('emptyState').style.display = hasData ? 'none' : 'block';
+  const table = document.getElementById('leadTable');
+  table.style.display = hasData ? '' : 'none';
+
+  if (!hasData) return;
+
+  // Header
+  const thead = document.getElementById('tableHead');
+  thead.innerHTML = `<tr>${COLUMNS.map(col => `
+    <th style="width:${col.width}" class="${sortCol === col.key ? 'sorted' : ''}"
+        onclick="sortBy('${col.key}')">
+      ${col.label}
+      <span class="sort-icon">${sortCol === col.key ? (sortAsc ? '▲' : '▼') : '⇅'}</span>
+    </th>
+  `).join('')}</tr>`;
+
+  // Body
+  const tbody = document.getElementById('tableBody');
+
+  // Pre-compute all escaped values to avoid issues
+  const rows = filtered.map(d => {
+    const name = esc(String(d.business_name || d.Business_Name || '—'));
+    const segRaw = String(d.segment || d.Segment || '—');
+    const segLetter = segRaw ? segRaw.trim()[0].toUpperCase() : '?';
+    const score = Number(d.lead_score ?? d.Lead_Score ?? 0);
+    const category = esc(String(d.category || d.Category || ''));
+    const city = esc(String(d.city || d.City || ''));
+    const address = esc(String(d.address || d.Address || ''));
+    const phone = String(d.phone || d.Phone || '');
+    const website = String(d.website || d.Website || '');
+    const ws = String(d.website_status || d.Website_Status || 'none').toLowerCase().trim();
+    const rating = d.rating ?? d.Rating ?? '';
+    const reviews = d.reviews ?? d.Reviews ?? '';
+
+    const scoreClass = score >= 90 ? 'score-hot' : score >= 50 ? 'score-warm' : score >= 30 ? 'score-mid' : 'score-cold';
+    const segClass = SEGMENT_COLORS[segLetter] ? `seg-${segLetter}` : 'seg-default';
+    const statusClass = 'status-' + (ws || 'none');
+    const statusLabel = ws === 'none' ? 'None'
+      : ws === 'facebook' ? 'Facebook'
+      : ws === 'instagram' ? 'Instagram'
+      : ws === 'has_site' ? 'Has site' : ws || '?';
+
+    return { name, segRaw, segLetter, score, category, city, address, phone, website, ws, rating, reviews, scoreClass, segClass, statusClass, statusLabel };
+  });
+
+  tbody.innerHTML = rows.map(r => `<tr>
+    <td><span class="score-badge ${r.scoreClass}">${r.score}</span></td>
+    <td><span class="seg-badge ${r.segClass}">${esc(r.segRaw)}</span></td>
+    <td><strong>${r.name}</strong></td>
+    <td>${r.category}</td>
+    <td>${r.city}</td>
+    <td style="font-size:12px;color:var(--text-dim);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.address}">${r.address || '—'}</td>
+    <td>${r.phone ? `<span class="phone-link" onclick="copyPhone('${esc(r.phone)}')">${esc(r.phone)}</span>` : '<span style="color:var(--text-dim)">—</span>'}</td>
+    <td><span class="status-dot ${r.statusClass}"></span>${r.statusLabel}</td>
+    <td>${r.rating ? r.rating + '★' : '—'}</td>
+    <td>${r.reviews ? r.reviews : '—'}</td>
+    <td style="white-space:nowrap">
+      ${r.phone ? `<button class="action-btn call" onclick="callNumber('${esc(r.phone)}')" title="Call">📞</button>` : ''}
+      ${r.website && r.ws === 'has_site' ? `<button class="action-btn site" onclick="window.open('${esc(r.website)}','_blank')" title="Open site">🌐</button>` : ''}
+      <button class="action-btn copy" onclick="copyLead(${r.score},'${r.name}','${esc(r.phone)}','${esc(r.website)}')" title="Copy lead info">📋</button>
+    </td>
+  </tr>`).join('');
+}
+
+// ── Sort ──
+function sortBy(col) {
+  if (sortCol === col) { sortAsc = !sortAsc; }
+  else { sortCol = col; sortAsc = true; }
+  filterTable();
+}
+
+// ── Actions ──
+function callNumber(phone) {
+  const cleaned = phone.replace(/[\s\-\(\)\.\+]/g, '');
+  if (cleaned) window.open(`tel:${cleaned}`);
+}
+
+function copyPhone(phone) {
+  navigator.clipboard.writeText(phone).then(() => showToast('📞 Phone copied: ' + phone));
+}
+
+function copyLead(score, name, phone, website) {
+  let txt = `[${score}pts] ${name}`;
+  if (phone) txt += ` | ${phone}`;
+  if (website) txt += ` | ${website}`;
+  navigator.clipboard.writeText(txt).then(() => showToast('📋 Lead copied: ' + name));
+}
+
+function clearFilters() {
+  document.getElementById('searchInput').value = '';
+  document.getElementById('filterSegment').value = '';
+  document.getElementById('filterCategory').value = '';
+  document.getElementById('filterStatus').value = '';
+  filterTable();
+}
+
+function resetDashboard() {
+  data = [];
+  filtered = [];
+  sortCol = null;
+  sortAsc = true;
+  document.getElementById('fileBar').classList.remove('visible');
+  dropZone.classList.remove('has-data');
+  document.getElementById('fileInput').value = '';
+  document.getElementById('statsRow').innerHTML = '';
+  document.getElementById('legend').innerHTML = '';
+  document.getElementById('leadTable').style.display = 'none';
+  document.getElementById('emptyState').style.display = 'block';
+  document.getElementById('filterCount').textContent = '';
+  document.getElementById('searchInput').value = '';
+  document.getElementById('filterSegment').innerHTML = '<option value="">All segments</option>';
+  document.getElementById('filterCategory').innerHTML = '<option value="">All categories</option>';
+  document.getElementById('filterStatus').value = '';
+  console.log('[clientScraper] Dashboard reset');
+}
+
+// ── Helper ──
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+
+let toastTimeout;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ── Keyboard shortcut ──
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key === 'o') {
+    e.preventDefault();
+    document.getElementById('fileInput').click();
+  }
+});
+</script>
+</body>
+</html>

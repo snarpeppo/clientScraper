@@ -1,0 +1,20 @@
+# clientScraper .gitignore
+
+# Virtual environment
+.venv/
+venv/
+
+# Output files (auto-generated)
+output/
+*.csv
+*.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+config.yaml
