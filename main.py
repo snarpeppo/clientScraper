@@ -148,7 +148,35 @@ def print_summary(leads: list):
         print(f"    ... and {len(hot) - 10} more", file=sys.stderr)
     if not hot:
         print(f"    (none)", file=sys.stderr)
+    # Suggest API key if phone/website enrichment was limited
+    _has_key = bool(os.environ.get("GOOGLE_PLACES_API_KEY", ""))
+    if not _has_key:
+        try:
+            with open("config.yaml") as _f:
+                _cfg = yaml.safe_load(_f) or {}
+            _has_key = bool(_cfg.get("places_api_key", ""))
+        except Exception:
+            pass
+    if not _has_key:
+        print(f"\n  💡 Tip: Add your Google Places API key to config.yaml", file=sys.stderr)
+        print(f"     to get phone numbers and websites reliably.", file=sys.stderr)
+        print(f"     Get a free key: https://console.cloud.google.com/apis/credentials", file=sys.stderr)
     print(f"{'='*50}\n", file=sys.stderr)
+
+
+# ── API Key Resolution ──────────────────────────────────────────────────────
+
+def _resolve_api_key() -> str:
+    """Return Places API key from config.yaml, then env var."""
+    try:
+        with open("config.yaml") as f:
+            cfg = yaml.safe_load(f) or {}
+        key = cfg.get("places_api_key", "")
+        if key and key.strip():
+            return key.strip()
+    except (FileNotFoundError, yaml.YAMLError):
+        pass
+    return os.environ.get("GOOGLE_PLACES_API_KEY", "")
 
 
 # ── Single Search ───────────────────────────────────────────────────────────
@@ -174,6 +202,7 @@ async def run_single_search(
         headless=headless,
         slow_mo_ms=slow_mo,
         progress_callback=print_progress,
+        places_api_key=_resolve_api_key(),
     )
 
     if not leads:
@@ -211,6 +240,7 @@ async def run_batch_search(config: dict, args):
     slow_mo = scraper_cfg.get("slow_mo_ms", args.slow_mo)
     output_format = output_cfg.get("format", args.format)
     output_dir = output_cfg.get("dir", args.output_dir)
+    places_api_key = config.get("places_api_key", "") or _resolve_api_key()
 
     all_leads = []
     total_searches = len(cities) * len(categories)
@@ -219,9 +249,11 @@ async def run_batch_search(config: dict, args):
     print(f"\n{'='*50}", file=sys.stderr)
     print(f"  BATCH SEARCH: {len(cities)} cities × {len(categories)} categories", file=sys.stderr)
     print(f"  Total searches: {total_searches}", file=sys.stderr)
+    if places_api_key:
+        print(f"  Places API: enabled", file=sys.stderr)
     print(f"{'='*50}\n", file=sys.stderr)
 
-    async with GoogleMapsScraper(headless=headless, slow_mo_ms=slow_mo) as scraper:
+    async with GoogleMapsScraper(headless=headless, slow_mo_ms=slow_mo, places_api_key=places_api_key) as scraper:
         for city in cities:
             for category in categories:
                 search_count += 1

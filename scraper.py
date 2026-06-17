@@ -6,8 +6,11 @@ business listings with website status, phone, ratings, and address.
 """
 
 import asyncio
+import json
+import os
 import re
 import time
+import urllib.request
 from dataclasses import dataclass, field, asdict
 from typing import Callable, Optional
 from urllib.parse import quote
@@ -66,9 +69,10 @@ class GoogleMapsScraper:
         "linkin.bio", "twitter.com", "x.com", "tiktok.com", "yelp.com",
     ]
 
-    def __init__(self, headless: bool = True, slow_mo_ms: int = 300):
+    def __init__(self, headless: bool = True, slow_mo_ms: int = 300, places_api_key: str = ""):
         self.headless = headless
         self.slow_mo = slow_mo_ms
+        self.places_api_key = places_api_key or os.environ.get("GOOGLE_PLACES_API_KEY", "")
         self._playwright = None
         self._browser: Optional[Browser] = None
         self._page: Optional[Page] = None
@@ -189,34 +193,58 @@ class GoogleMapsScraper:
                     await progress_callback(f"  [{idx+1}/{total}] Error: {e}")
                 continue
 
-        # ── Phase 2: Click through for website extraction ──
+        # ── Phase 2: Enrich with phone + website ──
+        # Priority: Places API (reliable) → click-through (works for some layouts)
+        has_api_key = bool(self.places_api_key)
+
         website_count = sum(1 for l in leads if l.has_website)
         missing = total - website_count
         if missing > 0 and progress_callback:
+            method = "Places API" if has_api_key else "click-through (may be unreliable)"
             await progress_callback(
-                f"Phase 2: clicking {missing} results to open detail panels"
+                f"Phase 2: enriching {missing} leads via {method}"
             )
 
         for idx, lead in enumerate(leads):
-            if lead.has_website:
+            if lead.has_website and lead.phone:
                 continue
-            try:
-                await self._extract_website_via_click(page, lead)
-                if progress_callback and idx % 3 == 0:
-                    status = "✓ site" if lead.has_website else "✗ no site"
-                    await progress_callback(f"  [{idx+1}/{total}] {lead.business_name} → {status}")
-            except Exception as e:
-                if progress_callback:
-                    await progress_callback(f"  [{idx+1}/{total}] {lead.business_name} → Error: {e}")
-                # Recover: if the page became unusable, re-navigate to search
+
+            # Try API first if available
+            api_attempted = False
+            if has_api_key:
                 try:
-                    if "maps" not in page.url.lower():
-                        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                        await asyncio.sleep(1)
-                        await self._handle_consent(page)
+                    api_attempted = await self._lookup_place_details(lead)
                 except Exception:
-                    pass
+                    api_attempted = True  # Prevent click-through if API was intended
+
+            if api_attempted:
+                # API handles both phone and website in one call
+                if progress_callback and idx % 5 == 0:
+                    parts = []
+                    if lead.website: parts.append("site")
+                    if lead.phone: parts.append("phone")
+                    status = f"✓ {'+'.join(parts)}" if parts else "✗ no data"
+                    await progress_callback(f"  [{idx+1}/{total}] {lead.business_name} → {status}")
                 continue
+
+            # Fallback: click-through (unreliable on current Google Maps layout)
+            if not lead.has_website:
+                try:
+                    await self._extract_website_via_click(page, lead)
+                    if progress_callback and idx % 3 == 0:
+                        status = "✓ site" if lead.has_website else "✗ no site"
+                        await progress_callback(f"  [{idx+1}/{total}] {lead.business_name} → {status}")
+                except Exception as e:
+                    if progress_callback:
+                        await progress_callback(f"  [{idx+1}/{total}] {lead.business_name} → Error: {e}")
+                    try:
+                        if "maps" not in page.url.lower():
+                            await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                            await asyncio.sleep(1)
+                            await self._handle_consent(page)
+                    except Exception:
+                        pass
+                    continue
 
         return leads
 
@@ -350,6 +378,7 @@ class GoogleMapsScraper:
                 pid = self._parse_place_id_from_url(href)
                 if pid:
                     lead.place_id = pid
+
         except Exception:
             pass
 
@@ -555,11 +584,14 @@ class GoogleMapsScraper:
             pass
         await asyncio.sleep(0.3)
 
-        # ── Extract website from the sidebar detail panel ──
+        # ── Extract website and phone from the sidebar detail panel ──
         try:
-            website = await self._extract_website_from_page(page)
+            details = await self._extract_details_from_panel(page)
         except Exception:
-            website = ""
+            details = {}
+
+        website = details.get("website", "")
+        phone = details.get("phone", "")
 
         if website:
             if not website.startswith("http"):
@@ -572,137 +604,238 @@ class GoogleMapsScraper:
             )
             lead.website_is_instagram = "instagram.com" in lower
 
-    # ── Extract Website from Current Page ──────────────────────────────────
+        if phone:
+            lead.phone = phone
 
-    async def _extract_website_from_page(self, page: Page) -> str:
-        """Extract website URL from the current page's detail panel.
+    # ── Phase 2b: Places API Lookup (optional) ────────────────────────────
 
-        Tries multiple strategies to find the website link or text.
-        Returns the website URL string, or empty string if not found.
+    async def _lookup_place_details(
+        self, lead: BusinessLead
+    ) -> bool:
+        """Look up website and phone via Google Places API using place_id.
+
+        Requires the GOOGLE_PLACES_API_KEY environment variable to be set.
+        Returns True if the lookup was attempted (successful or not),
+        False if no API key is available.
         """
-        website = await page.evaluate("""
+        api_key = self.places_api_key
+        if not api_key or not lead.place_id:
+            return False
+
+        fields = "website,formatted_phone_number,international_phone_number"
+        url = (
+            "https://maps.googleapis.com/maps/api/place/details/json"
+            f"?place_id={lead.place_id}"
+            f"&fields={fields}"
+            f"&key={api_key}"
+        )
+
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "clientScraper/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode())
+
+            if data.get("status") != "OK":
+                return True
+
+            result = data.get("result", {})
+
+            # Website
+            website = result.get("website", "")
+            if website:
+                lead.website = website
+                lead.has_website = True
+                lower = website.lower()
+                lead.website_is_facebook = any(
+                    d in lower for d in ["facebook.com", "fb.com"]
+                )
+                lead.website_is_instagram = "instagram.com" in lower
+
+            # Phone (prefer international format)
+            phone = result.get("international_phone_number", "") or result.get("formatted_phone_number", "")
+            if phone:
+                lead.phone = phone
+
+        except Exception:
+            pass
+
+        return True
+
+    # ── Extract Details from Sidebar Panel ────────────────────────────────
+
+    async def _extract_details_from_panel(self, page: Page) -> dict:
+        """Extract website and phone from the current page's sidebar panel.
+
+        Returns a dict with keys 'website' and 'phone' (both str, may be empty).
+        """
+        result = await page.evaluate("""
             () => {
-                // === Strategy 1: Find by link icon (most reliable for detail panel) ===
-                // The  character is Google's "link" symbol
-                const allSpans = document.querySelectorAll('span');
-                for (const span of allSpans) {
-                    if (span.textContent.includes('\ue80b')) {
-                        // Navigate up to find the container, then look for URL text
-                        let parent = span.parentElement;
-                        for (let depth = 0; depth < 5; depth++) {
-                            if (!parent) break;
-                            const texts = parent.querySelectorAll(
-                                '.Io6YTe, .fontBodyMedium, div[class]'
-                            );
-                            for (const el of texts) {
-                                const txt = (el.textContent || '').trim();
-                                if (txt && txt.length > 2
-                                    && !txt.includes('\ue80b')
-                                    && !txt.includes('Sito web')
-                                    && !txt.includes('Website')
-                                    && /^[\\w\\d\\.\\-]+\\.[\\w]{2,}(\\/[^\\s]*)?$/.test(txt)) {
-                                    return txt;
-                                }
-                            }
-                            parent = parent.parentElement;
-                        }
-                    }
+                const out = { website: '', phone: '' };
+
+                // Helper: check if text looks like a domain
+                function isDomain(t) {
+                    return /^[\\w\\d\\.\\-]+\\.[\\w]{2,}(\\/[^\\s]*)?$/.test(t);
+                }
+                // Helper: check if text looks like a phone number
+                function isPhone(t) {
+                    // Italian: +39 011 123 4567, 011 123 4567, +39 333 123 4567
+                    // International: +1 512 555 0142, (512) 555-0142
+                    return /(\\+?\\d[\\d\\s\\-\\(\\)\\.]{7,}\\d)/.test(t);
                 }
 
-                // === Strategy 2: Find by "Sito web" / "Website" label ===
-                const allEls = document.querySelectorAll('div, span, a');
-                for (const el of allEls) {
-                    const txt = (el.textContent || '').trim().toLowerCase();
-                    if (txt === 'sito web' || txt === 'website') {
-                        let next = el.nextElementSibling;
-                        if (next) {
-                            const nextText = (next.textContent || '').trim();
-                            if (nextText && /^[\\w\\d\\.\\-]+\\.[\\w]{2,}/.test(nextText)) {
-                                return nextText;
-                            }
-                        }
-                        // Check parent's children
-                        let parent = el.parentElement;
-                        if (parent) {
-                            const children = parent.querySelectorAll('div, span, a');
-                            for (const child of children) {
-                                const ct = (child.textContent || '').trim();
-                                if (ct !== txt && /^[\\w\\d\\.\\-]+\\.[\\w]{2,}/.test(ct)) {
-                                    return ct;
-                                }
-                            }
-                        }
-                    }
-                }
+                // Get the detail panel content
+                const panel = document.querySelector('.m6QErb');
+                if (!panel) return out;
+                const panelText = panel.textContent || '';
 
-                // === Strategy 3: Find any div with a clean domain name as text ===
-                const candidates = document.querySelectorAll('.Io6YTe, .fontBodyMedium');
-                for (const el of candidates) {
-                    const txt = (el.textContent || '').trim();
-                    if (/^[\\w\\d\\.\\-]+\\.[\\w]{2,}(\\/[^\\s]*)?$/.test(txt)
-                        && !txt.includes('google') && !txt.includes('gstatic')) {
-                        return txt;
-                    }
-                }
+                // ── WEBSITE STRATEGIES ──
 
-                // === Strategy 4: Find <a> tags containing the link icon (\ue80b) ===
-                // Google Maps sometimes puts the icon and URL text in the same <a> element
-                const allAnchors = document.querySelectorAll('a');
-                for (const anchor of allAnchors) {
-                    const anchorText = anchor.textContent || '';
-                    if (anchorText.includes('\ue80b')) {
-                        const href = anchor.getAttribute('href') || '';
+                // W1: <a> tag containing the link icon (\\ue80b) — most common in sidebar
+                const anchors = panel.querySelectorAll('a');
+                for (const a of anchors) {
+                    if ((a.textContent || '').includes('\\ue80b')) {
+                        let href = a.getAttribute('href') || '';
                         if (href && href.startsWith('http') && !href.includes('google')) {
-                            return href;
+                            out.website = href;
+                            break;
                         }
                         // Maybe href is relative, extract domain from text
-                        const textMatch = anchorText.match(/[\w\d\.\-]+\.[\w]{2,}(\/[^\s]*)?/);
-                        if (textMatch) return textMatch[0];
+                        const m = (a.textContent || '').match(/[\\w\\d\\.\\-]+\\.[\\w]{2,}(\\/[^\\s]*)?/);
+                        if (m) { out.website = m[0]; break; }
                     }
                 }
 
-                // === Strategy 5: Find by aria-label on website buttons ===
-                const buttons = document.querySelectorAll(
-                    'a[aria-label*="website" i], a[aria-label*="sito web" i], '
-                    + 'button[aria-label*="website" i], button[aria-label*="sito web" i]'
-                );
-                for (const btn of buttons) {
-                    let href = btn.getAttribute('href') || '';
-                    if (href && !href.includes('google') && href.startsWith('http')) return href;
-                    // Check parent for an anchor
-                    let parent = btn.parentElement;
-                    if (parent) {
-                        let link = parent.querySelector('a[href*="http"]');
-                        if (link && !link.href.includes('google')) return link.href;
+                // W2: Find by link icon in span → URL in sibling/child div
+                if (!out.website) {
+                    const spans = panel.querySelectorAll('span');
+                    for (const span of spans) {
+                        if (span.textContent.includes('\\ue80b')) {
+                            let parent = span.parentElement;
+                            for (let d = 0; d < 5; d++) {
+                                if (!parent) break;
+                                const texts = parent.querySelectorAll('.Io6YTe, .fontBodyMedium, div');
+                                for (const el of texts) {
+                                    const t = (el.textContent || '').trim();
+                                    if (t && t.length > 2 && !t.includes('\\ue80b')
+                                        && !t.includes('Sito web') && !t.includes('Website')
+                                        && isDomain(t)) {
+                                        out.website = t;
+                                        break;
+                                    }
+                                }
+                                if (out.website) break;
+                                parent = parent.parentElement;
+                            }
+                        }
+                        if (out.website) break;
                     }
                 }
 
-                // === Strategy 6: Find any non-Google link with website text ===
-                const links = document.querySelectorAll('a[href*="http"]');
-                for (const link of links) {
-                    const href = link.href || '';
-                    if (href.includes('google') || href.includes('gstatic')) continue;
-                    const text = (link.textContent || '').trim().toLowerCase();
-                    if (text.includes('sito web') || text.includes('website')
-                        || text.includes('site web') || text.includes('visita')) {
-                        return href;
+                // W3: "Sito web" / "Website" label → adjacent text
+                if (!out.website) {
+                    const els = panel.querySelectorAll('div, span, a');
+                    for (const el of els) {
+                        const t = (el.textContent || '').trim().toLowerCase();
+                        if (t === 'sito web' || t === 'website') {
+                            let next = el.nextElementSibling;
+                            if (next) {
+                                const nt = (next.textContent || '').trim();
+                                if (nt && isDomain(nt)) { out.website = nt; break; }
+                            }
+                            let p = el.parentElement;
+                            if (p) {
+                                const kids = p.querySelectorAll('div, span, a');
+                                for (const kid of kids) {
+                                    const kt = (kid.textContent || '').trim().toLowerCase();
+                                    if (kt !== t && isDomain(kt)) { out.website = kt; break; }
+                                }
+                            }
+                        }
+                        if (out.website) break;
                     }
                 }
 
-                // === Strategy 7: First non-Google link (last resort) ===
-                for (const link of links) {
-                    const href = link.href || '';
-                    if (href.startsWith('http') && !href.includes('google')
-                        && !href.includes('gstatic') && !href.includes('googleapis')) {
-                        return href;
+                // W4: First non-Google http link in panel
+                if (!out.website) {
+                    for (const a of anchors) {
+                        const href = a.getAttribute('href') || '';
+                        if (href.startsWith('http') && !href.includes('google')
+                            && !href.includes('gstatic') && !href.includes('googleapis')) {
+                            out.website = href;
+                            break;
+                        }
                     }
                 }
 
-                return '';
+                // ── PHONE STRATEGIES ──
+
+                // P1: <a href="tel:..."> — most reliable
+                for (const a of anchors) {
+                    const href = a.getAttribute('href') || '';
+                    if (href.startsWith('tel:')) {
+                        // Decode URL-encoded characters and strip tel: prefix
+                        let num = decodeURIComponent(href.substring(4));
+                        // Keep only digits, +, spaces, dashes, parens
+                        num = num.replace(/[^\\d+\\s\\-\\(\\)]/g, '').trim();
+                        if (num && isPhone(num)) { out.phone = num; break; }
+                    }
+                }
+
+                // P2: Find by phone icon (\\ue0b0 = phone, \\ue61c = call)
+                if (!out.phone) {
+                    const phoneIcons = ['\\ue0b0', '\\ue61c', '\\ue325'];
+                    for (const icon of phoneIcons) {
+                        const spans = panel.querySelectorAll('span');
+                        for (const span of spans) {
+                            if (span.textContent.includes(icon)) {
+                                let parent = span.parentElement;
+                                for (let d = 0; d < 5; d++) {
+                                    if (!parent) break;
+                                    const texts = parent.querySelectorAll('.Io6YTe, .fontBodyMedium, div');
+                                    for (const el of texts) {
+                                        const t = (el.textContent || '').trim();
+                                        if (t && t.length > 3 && !t.includes('\\ue')
+                                            && !t.includes('Telefono') && !t.includes('Phone')
+                                            && isPhone(t)) {
+                                            out.phone = t;
+                                            break;
+                                        }
+                                    }
+                                    if (out.phone) break;
+                                    parent = parent.parentElement;
+                                }
+                            }
+                            if (out.phone) break;
+                        }
+                        if (out.phone) break;
+                    }
+                }
+
+                // P3: Scan panel text for Italian phone patterns
+                if (!out.phone) {
+                    // Italian mobile: +39 3xx... or 3xx...
+                    const itMobile = panelText.match(/(\\+39\\s*3\\d{2}\\s*\\d{6,7})/);
+                    if (itMobile) { out.phone = itMobile[1].trim(); }
+                    else {
+                        // Italian landline: 011, 02, 06, etc. + 7-8 digits
+                        const itLandline = panelText.match(/(\\+39\\s*0\\d{2,4}\\s*\\d{5,8})/);
+                        if (itLandline) { out.phone = itLandline[1].trim(); }
+                        else {
+                            // Generic: any phone-like string in the panel
+                            const generic = panelText.match(/(\\+?\\d[\\d\\s\\-\\(\\)\\.]{7,}\\d)/);
+                            if (generic) { out.phone = generic[1].trim(); }
+                        }
+                    }
+                }
+
+                return out;
             }
         """)
 
-        return website
+        return result
 
     # ── URL Parsers ─────────────────────────────────────────────────────────
 
@@ -721,10 +854,22 @@ class GoogleMapsScraper:
         return None
 
     def _parse_place_id_from_url(self, url: str) -> str:
-        """Extract Google Place ID from URL if present."""
-        match = re.search(r'1s([a-zA-Z0-9:_-]+):([a-zA-Z0-9_-]+)', url)
+        """Extract Google Place ID from URL if present.
+
+        Google Maps URLs contain multiple ID formats:
+        - !19sChIJ... — the real Place API ID (what we need)
+        - !1s0x...:0x... — internal Maps ID (not useful for Places API)
+        """
+        # Priority 1: !19s prefix (real Place API ID)
+        match = re.search(r'!19s([a-zA-Z0-9_-]+)', url)
         if match:
-            return f"{match.group(1)}:{match.group(2)}"
+            return match.group(1)
+
+        # Priority 2: /place/... URL path (second path component after /place/)
+        match = re.search(r'/place/([^/]+)/', url)
+        if match:
+            return match.group(1)
+
         return ""
 
 
@@ -737,9 +882,10 @@ async def run_search(
     headless: bool = True,
     slow_mo_ms: int = 300,
     progress_callback: Optional[Callable] = None,
+    places_api_key: str = "",
 ) -> list[BusinessLead]:
     """Run a single search and return leads."""
-    async with GoogleMapsScraper(headless=headless, slow_mo_ms=slow_mo_ms) as scraper:
+    async with GoogleMapsScraper(headless=headless, slow_mo_ms=slow_mo_ms, places_api_key=places_api_key) as scraper:
         return await scraper.search(
             category=category,
             city=city,
