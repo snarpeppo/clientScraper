@@ -138,6 +138,44 @@ For Italian hospitality categories, Google Maps hides the website link in the se
 
 ---
 
+## Google Places API (recommended for phone & website)
+
+The scraper extracts business names, ratings, and addresses from search result cards. For phone numbers and website URLs, it can use the **Google Places API** — much more reliable than web scraping the place pages.
+
+### Setup
+
+```bash
+# 1. Go to https://console.cloud.google.com/apis/credentials
+# 2. Create a project, enable "Places API"
+# 3. Create an API key (restrict it to Places API)
+# 4. Set the environment variable:
+
+export GOOGLE_PLACES_API_KEY="your_key_here"
+
+# Or add it to your shell profile (~/.zshrc, ~/.bashrc):
+# echo 'export GOOGLE_PLACES_API_KEY="your_key_here"' >> ~/.zshrc
+```
+
+### How it works
+
+After extracting card data, the scraper calls:
+```
+https://maps.googleapis.com/maps/api/place/details/json
+  ?place_id=<from the card>
+  &fields=website,formatted_phone_number,international_phone_number
+  &key=<your_key>
+```
+
+The Places API free tier ($200/month credit) covers **~100K requests** — a full batch run of 450 searches costs pennies.
+
+### Without the API key
+
+Without the key, the scraper falls back to a browser click-through approach to open each card and read the sidebar panel. This is **unreliable** — Google Maps frequently changes its layout and blocks automated browsers from seeing business details.
+
+The tool works in either case, but **phone numbers will be empty** and **website detection is spotty** without the API key.
+
+---
+
 ## Dashboard
 
 Open `dashboard.html` in any browser (no server needed). 
@@ -184,7 +222,10 @@ Sort by `lead_score` (descending) to prioritize: higher score = more likely to c
 - Use a VPN or run from a different IP if you get persistent CAPTCHAs
 
 ### Website extraction shows "no site" for every business
-Some categories genuinely have no websites (that's why we're looking for them). For Italian hospitality, the scraper now clicks through to the sidebar panel — if a website exists there, it will find it.
+Some categories genuinely have no websites (that's why we're looking for them). For Italian hospitality, the scraper attempts to click through to the place page — but Google Maps may block this in automated browsers. **Set up the Places API key** for reliable phone/website detection.
+
+### Phone numbers are all empty
+Same root cause — phone numbers are hidden in the same place as websites. The Places API (`GOOGLE_PLACES_API_KEY`) fills both fields reliably.
 
 ### Browser crashes after many searches (EPIPE error)
 This is a Playwright memory issue for very long sessions. Workaround:

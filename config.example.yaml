@@ -82,11 +82,22 @@ categories:
   # - "lawyers"
 
 
+# ── Google Places API (recommended) ────────────────────────────────────────
+# Without a key, phone numbers will be empty and website detection is spotty
+# (Google Maps blocks automated browsers from seeing business details).
+#
+# 1. Go to https://console.cloud.google.com/apis/credentials
+# 2. Create a project, enable "Places API"
+# 3. Create an API key, paste it below
+# 4. Free tier covers ~100K requests/month — a full batch costs pennies.
+#
+# You can also set it as the environment variable: GOOGLE_PLACES_API_KEY
+places_api_key: ""
+
 # ── Scraper Settings ───────────────────────────────────────────────────────
 scraper:
   # How many businesses to pull per category+city search.
-  # Higher = more leads but slower (each result requires a card click for
-  # website extraction when the website is hidden in the sidebar panel).
+  # Higher = more leads but slower (Phase 2 enriches each result individually).
   max_results_per_search: 50
 
   # Run headless (invisible browser). Set to false during development to

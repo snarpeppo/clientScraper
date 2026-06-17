@@ -57,6 +57,7 @@ def export_csv(leads: list, output_dir: str = "output"):
         "lead_score", "segment", "business_name", "category", "city",
         "address", "phone", "website", "website_status",
         "rating", "reviews", "latitude", "longitude", "place_id",
+        "contacted",
     ]
 
     with open(filepath, "w", newline="", encoding="utf-8") as f:
@@ -78,6 +79,7 @@ def export_csv(leads: list, output_dir: str = "output"):
                 "latitude": lead.latitude,
                 "longitude": lead.longitude,
                 "place_id": lead.place_id,
+                "contacted": "",
             }
             writer.writerow(row)
 

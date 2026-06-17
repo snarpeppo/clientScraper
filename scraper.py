@@ -39,6 +39,7 @@ class BusinessLead:
     place_id: str = ""
     lead_score: int = 0
     segment: str = ""
+    contacted: bool = False
 
     @property
     def website_status(self) -> str:

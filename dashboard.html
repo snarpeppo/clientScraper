@@ -204,6 +204,11 @@
   .action-btn.copy { background: rgba(253, 203, 110, .1); color: var(--yellow); }
   .action-btn.copy:hover { background: rgba(253, 203, 110, .2); }
 
+  /* ── Contacted Checkbox ── */
+  td input[type="checkbox"] {
+    width: 18px; height: 18px; cursor: pointer; accent-color: var(--green);
+  }
+
   /* ── Toast ── */
   .toast {
     position: fixed; bottom: 24px; right: 24px;
@@ -240,6 +245,7 @@
       <label style="font-size:12px;color:var(--text-dim);">📁 Load CSV:</label>
       <input type="file" id="fileInput" accept=".csv" style="display:none;">
       <button class="browse-btn" onclick="document.getElementById('fileInput').click()">Choose File</button>
+      <button class="browse-btn" id="saveBtn" onclick="saveCSV()" style="display:none;background:var(--green);" title="Download CSV with contacted status">💾 Save CSV</button>
     </div>
   </div>
 
@@ -426,6 +432,7 @@ function parseCSV(text) {
 
   console.log(`[clientScraper] Parsed ${rows.length} leads (${parseErrors} errors)`);
   data = rows;
+  document.getElementById('saveBtn').style.display = 'inline-block';
   applyData();
 }
 
@@ -459,10 +466,25 @@ function parseCSVLine(line) {
 function applyData() {
   const segmentCounts = {};
   let ghostCount = 0, fbCount = 0, hasSiteCount = 0, instaCount = 0;
-  let hotCount = 0, warmCount = 0;
+  let hotCount = 0, warmCount = 0, contactedCount = 0;
   const categories = new Set();
 
   data.forEach((d, idx) => {
+    // Contacted: localStorage overrides CSV, but if neither says true, it's false
+    let isContacted = false;
+    if (d.place_id) {
+      const stored = localStorage.getItem('contacted_' + d.place_id);
+      if (stored === 'true') {
+        isContacted = true;
+      } else if (stored === null) {
+        // No localStorage override — use CSV value (column might be "true" on re-import)
+        isContacted = String(d.contacted || '').toLowerCase() === 'true';
+      }
+    } else {
+      isContacted = String(d.contacted || '').toLowerCase() === 'true';
+    }
+    d.contacted = isContacted;
+    if (isContacted) contactedCount++;
     // Segment: extract first letter from "A — Ghost — No Website" or similar
     const seg = String(d.segment || d.Segment || '?').trim();
     const segLetter = seg ? seg[0].toUpperCase() : '?';
@@ -512,6 +534,11 @@ function applyData() {
       <div class="label">📘 Facebook-Only</div>
       <div class="value">${fbCount}</div>
     </div>
+    <div class="stat-card" style="border-color:var(--green)">
+      <div class="label">✅ Contacted</div>
+      <div class="value" style="color:var(--green)">${contactedCount}</div>
+      <div class="sub">${data.length ? Math.round(contactedCount / data.length * 100) : 0}% of total</div>
+    </div>
   `;
 
   // ── Legend ──
@@ -548,6 +575,7 @@ const COLUMNS = [
   { key: 'address', label: 'Address', width: '200px' },
   { key: 'phone', label: 'Phone', width: '150px' },
   { key: 'website_status', label: 'Website', width: '100px' },
+  { key: 'contacted', label: 'Contacted', width: '70px' },
   { key: 'rating', label: 'Rating', width: '70px' },
   { key: 'reviews', label: 'Reviews', width: '80px' },
   { key: 'actions', label: 'Actions', width: '140px' },
@@ -651,7 +679,10 @@ function filterTable() {
       : ws === 'instagram' ? 'Instagram'
       : ws === 'has_site' ? 'Has site' : ws || '?';
 
-    return { name, segRaw, segLetter, score, category, city, address, phone, website, ws, rating, reviews, scoreClass, segClass, statusClass, statusLabel };
+    const placeId = String(d.place_id || d.Place_ID || '');
+    const isContacted = !!d.contacted;
+
+    return { name, segRaw, segLetter, score, category, city, address, phone, website, ws, rating, reviews, scoreClass, segClass, statusClass, statusLabel, placeId, isContacted };
   });
 
   tbody.innerHTML = rows.map(r => `<tr>
@@ -663,6 +694,7 @@ function filterTable() {
     <td style="font-size:12px;color:var(--text-dim);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.address}">${r.address || '—'}</td>
     <td>${r.phone ? `<span class="phone-link" onclick="copyPhone('${esc(r.phone)}')">${esc(r.phone)}</span>` : '<span style="color:var(--text-dim)">—</span>'}</td>
     <td><span class="status-dot ${r.statusClass}"></span>${r.statusLabel}</td>
+    <td><input type="checkbox" ${r.isContacted ? 'checked' : ''} onchange="toggleContacted('${esc(r.placeId)}', this.checked)" ${r.placeId ? '' : 'disabled'}></td>
     <td>${r.rating ? r.rating + '★' : '—'}</td>
     <td>${r.reviews ? r.reviews : '—'}</td>
     <td style="white-space:nowrap">
@@ -678,6 +710,55 @@ function sortBy(col) {
   if (sortCol === col) { sortAsc = !sortAsc; }
   else { sortCol = col; sortAsc = true; }
   filterTable();
+}
+
+// ── Contacted Toggle (localStorage) ──
+function toggleContacted(placeId, checked) {
+  if (!placeId) return;
+  localStorage.setItem('contacted_' + placeId, checked ? 'true' : 'false');
+  // Update in-memory data
+  const lead = data.find(d => String(d.place_id || d.Place_ID || '') === placeId);
+  if (lead) lead.contacted = checked;
+  // Re-render stats
+  applyData();
+  showToast(checked ? '✅ Marked as contacted' : '↩️ Unmarked as contacted');
+}
+
+// ── Save CSV with contacted status ──
+function saveCSV() {
+  if (!data || data.length === 0) return;
+  // Collect headers from the first row
+  const headers = Object.keys(data[0]);
+  // Ensure 'contacted' is present
+  if (!headers.includes('contacted')) headers.push('contacted');
+
+  let csv = headers.map(h => `"${h}"`).join(',') + '\n';
+  data.forEach(d => {
+    const row = headers.map(h => {
+      let val = d[h] !== undefined ? d[h] : '';
+      // For contacted, write 'true' or ''
+      if (h === 'contacted') val = d[h] || d.contacted ? 'true' : '';
+      // Escape CSV values
+      const s = String(val).replace(/"/g, '""');
+      return `"${s}"`;
+    });
+    csv += row.join(',') + '\n';
+  });
+
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  const now = new Date();
+  const ts = now.getFullYear()
+    + String(now.getMonth()+1).padStart(2,'0')
+    + String(now.getDate()).padStart(2,'0') + '_'
+    + String(now.getHours()).padStart(2,'0')
+    + String(now.getMinutes()).padStart(2,'0')
+    + String(now.getSeconds()).padStart(2,'0');
+  link.download = `leads_${ts}.csv`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+  showToast('💾 CSV downloaded with contacted status');
 }
 
 // ── Actions ──
@@ -713,6 +794,7 @@ function resetDashboard() {
   document.getElementById('fileBar').classList.remove('visible');
   dropZone.classList.remove('has-data');
   document.getElementById('fileInput').value = '';
+  document.getElementById('saveBtn').style.display = 'none';
   document.getElementById('statsRow').innerHTML = '';
   document.getElementById('legend').innerHTML = '';
   document.getElementById('leadTable').style.display = 'none';
