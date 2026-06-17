@@ -2,20 +2,21 @@
 
 Find local businesses that need a website — then sell them one.
 
-clientScraper automates Google Maps searches, extracts business leads with their website status, scores them by sales priority, and exports a ready-to-use list. Built for web agencies who want to skip the manual research and go straight to the pitch.
+clientScraper automates Google Maps searches, extracts business leads with their online presence status, scores them by sales priority, and exports a ready-to-use list. Built for web agencies who want to skip the manual research and go straight to the pitch.
 
 ## How It Works
 
 ```
-Google Maps  ──→  Playwright scraper  ──→  Lead scores  ──→  CSV dashboard
-                     ↓                           ↑
-              Detail panel click-through     Lead Priority Score
-              (finds hidden websites)        (Ghost → Facebook → Has Site)
+Google Maps  ──→  Playwright  ──→  Places API (phone + website)  ──→  CSV with scores  ──→  Dashboard
+                    ↓                         ↑
+             Phase 1: extract card data    Lead Priority Score
+             Phase 2: enrich via API       (Ghost → Facebook-Only → Has Site)
 ```
 
 The scraper works in two phases:
-1. **Phase 1** — Extract everything visible in search result cards (name, rating, phone, address).
-2. **Phase 2** — Click each result to open the sidebar panel and extract the website URL (Google Maps hides it in cards for some categories like restaurants, bars, hotels).
+
+1. **Phase 1** — Extract everything visible in search result cards (name, rating, address, place_id).
+2. **Phase 2** — Enrich each lead with phone and website via **Google Places API** (reliable) or, as a fallback without an API key, click-through to the place page (unreliable).
 
 ---
 
@@ -43,18 +44,28 @@ Edit `config.yaml` to set your target cities and business categories:
 
 ```yaml
 cities:
-  - "Torino, TO"       # Italy: "City, Province"
-  # - "Austin, TX"     # US:   "City, State"
+  - "Torino, TO"
+  - "Milano, MI"
 
 categories:
-  - "Bar"              # Italian hospitality
+  - "Bar"
   - "Ristorante"
   - "Pizzeria"
-  # - "plumbers"       # US trades
-  # - "hair salons"    # Personal services
 ```
 
-### 3. Run
+### 3. Add a Google Places API key (recommended)
+
+Open `config.yaml` and paste your key:
+
+```yaml
+places_api_key: "AIzaSy..."
+```
+
+This is needed for **reliable phone and website extraction**. Without it, those fields will be empty.
+
+Get a free key at https://console.cloud.google.com/apis/credentials (enable "Places API", free tier covers ~100K requests/month).
+
+### 4. Run
 
 ```bash
 # Batch mode (all cities × all categories from config.yaml)
@@ -67,9 +78,11 @@ python main.py --city "Torino, TO" --category "Bar"
 python main.py --config config.yaml --visible
 ```
 
-### 4. View Results
+### 5. View Results
 
 Open `dashboard.html` in a browser and drag your CSV file onto the page.
+
+Use the **✅ Contacted** column to mark leads you've already reached out to. Click **💾 Save CSV** to download an updated CSV with your contact status.
 
 ---
 
@@ -77,8 +90,8 @@ Open `dashboard.html` in a browser and drag your CSV file onto the page.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--city` | — | City to search (e.g., `"Torino, TO"`). Required for single search. |
-| `--category` | — | Business category (e.g., `"Bar"`). Required for single search. |
+| `--city` | — | City to search (e.g. `"Torino, TO"`). Required for single search. |
+| `--category` | — | Business category (e.g. `"Bar"`). Required for single search. |
 | `--config` | — | YAML config file for batch mode. |
 | `--max` | `50` | Max results per search. |
 | `--visible` | `false` | Show the browser (not headless). Useful for debugging. |
@@ -96,7 +109,7 @@ python main.py --city "Torino, TO" --category "Bar" --max 5 --visible
 python main.py --config config.yaml --max 100
 
 # Export as JSON for programmatic processing
-python main.py --city "Milan, MI" --category "Ristorante" --format json
+python main.py --city "Milano, MI" --category "Ristorante" --format json
 ```
 
 ---
@@ -107,30 +120,28 @@ python main.py --city "Milan, MI" --category "Ristorante" --format json
 
 ### Cities
 
-Format depends on your locale:
-- **Italy**: `"City, Province"` — e.g., `"Milan, MI"`, `"Rome, RM"`, `"Naples, NA"`
-- **US**: `"City, State"` — e.g., `"Austin, TX"`, `"Denver, CO"`, `"Miami, FL"`
+Format: `"City, Province"` — e.g. `"Milano, MI"`, `"Roma, RM"`.
 
 Each city is searched once per category.
 
 ### Categories
 
-Grouped by sales priority tiers (higher tiers = higher no-website rate):
+Grouped by sales priority tiers (higher = more likely to need a website):
 
 | Tier | Examples | No-Site Rate | Sales Cycle |
 |------|----------|-------------|-------------|
-| 1 — Trades | plumbers, electricians, contractors | Very high | Short |
-| 2 — Hospitality (IT) | Bar, Ristorante, Pizzeria, Hotel | High (website hidden in card) | Short |
+| 1 — Hospitality (IT) | Bar, Ristorante, Pizzeria, Hotel | High (hidden in card) | Short |
+| 2 — Trades | plumbers, electricians, contractors | Very high | Short |
 | 3 — Personal Services | hair salons, auto repair, barbers | Medium | Medium |
 | 4 — Professional | dentists, lawyers, accountants | Low | Long |
 
-For Italian hospitality categories, Google Maps hides the website link in the search card — the scraper automatically clicks through to the detail panel to find it.
+For Italian hospitality categories, Google Maps hides both website and phone in the search result cards. The scraper recovers them automatically via the Places API.
 
 ### Scraper Settings
 
 | Setting | Default | Notes |
 |---------|---------|-------|
-| `max_results_per_search` | `50` | Higher = more leads but slower Phase 2 (each card is clicked individually). |
+| `max_results_per_search` | `50` | Higher = more leads but slower Phase 2. |
 | `headless` | `true` | Set to `false` to watch the browser. Override with `--visible`. |
 | `slow_mo_ms` | `200` | Increase to 500-1000 if Google rate-limits you. |
 | `scroll_pause_ms` | `1000` | Pause between scrolls to trigger infinite loading. |
@@ -140,25 +151,26 @@ For Italian hospitality categories, Google Maps hides the website link in the se
 
 ## Google Places API (recommended for phone & website)
 
-The scraper extracts business names, ratings, and addresses from search result cards. For phone numbers and website URLs, it can use the **Google Places API** — much more reliable than web scraping the place pages.
+The scraper extracts business names, ratings, and addresses from search result cards. For phone numbers and website URLs, it uses the **Google Places API** — much more reliable than scraping place pages.
 
 ### Setup
 
+Paste the key directly in `config.yaml`:
+
+```yaml
+places_api_key: "AIzaSy..."
+```
+
+Or set it as an environment variable:
+
 ```bash
-# 1. Go to https://console.cloud.google.com/apis/credentials
-# 2. Create a project, enable "Places API"
-# 3. Create an API key (restrict it to Places API)
-# 4. Set the environment variable:
-
-export GOOGLE_PLACES_API_KEY="your_key_here"
-
-# Or add it to your shell profile (~/.zshrc, ~/.bashrc):
-# echo 'export GOOGLE_PLACES_API_KEY="your_key_here"' >> ~/.zshrc
+export GOOGLE_PLACES_API_KEY="AIzaSy..."
 ```
 
 ### How it works
 
 After extracting card data, the scraper calls:
+
 ```
 https://maps.googleapis.com/maps/api/place/details/json
   ?place_id=<from the card>
@@ -166,31 +178,41 @@ https://maps.googleapis.com/maps/api/place/details/json
   &key=<your_key>
 ```
 
-The Places API free tier ($200/month credit) covers **~100K requests** — a full batch run of 450 searches costs pennies.
+The Places API free tier ($200/month credit) covers **~100K requests** — a full batch run costs pennies.
 
 ### Without the API key
 
-Without the key, the scraper falls back to a browser click-through approach to open each card and read the sidebar panel. This is **unreliable** — Google Maps frequently changes its layout and blocks automated browsers from seeing business details.
+Without the key, the scraper falls back to a browser click-through approach: it opens each card and tries to read the sidebar panel. This is **unreliable** — Google Maps frequently changes its layout and blocks automated browsers from seeing business details.
 
-The tool works in either case, but **phone numbers will be empty** and **website detection is spotty** without the API key.
+Either way, **phone numbers will be empty** and **website detection spotty** without the API key.
 
 ---
 
 ## Dashboard
 
-Open `dashboard.html` in any browser (no server needed). 
+Open `dashboard.html` in any browser (no server needed).
 
 **What it shows:**
 - Total leads and segment breakdown
-- Filter by city, category, or segment
+- Filter by city, category, segment, and website status
 - Sortable table with all fields
-- Action buttons for each lead
+- Action buttons for each lead (call, open site, copy)
+- Contacted checkbox — mark leads you've already reached out to
 
 **How to use:**
 1. Run the scraper to generate a CSV file in `output/`
 2. Open `dashboard.html`
 3. Drag the CSV file onto the page
 4. Filter by segment "Ghost — No Website" to find your best leads
+5. **Check the ✅ box** on leads you've contacted — state is saved automatically in your browser
+6. Click **💾 Save CSV** to download a CSV with your contact status baked in
+
+### Contacted Column
+
+The CSV now includes a `contacted` column (empty by default). When you toggle a lead in the dashboard:
+- The state is saved to `localStorage` (persists across page reloads)
+- You can re-export the CSV via **💾 Save CSV** — the resulting file will have `contacted` set to `true` for marked leads
+- On re-import, the dashboard respects both the CSV value and any previously saved changes
 
 ---
 
@@ -201,13 +223,8 @@ Each lead gets a **Lead Priority Score (0–100)** and a **segment letter**:
 | Segment | Name | Description |
 |---------|------|-------------|
 | **A** | Ghost — No Website | No website, no social media. **Best prospects.** |
-| **B** | Instagram-Only | Only Instagram presence. Easy conversion. |
-| **C** | Facebook-Only | Facebook page only. Second-best prospects. |
-| **D** | Social Media Both | Facebook + Instagram but no site. |
-| **E** | Has Site but No Social | Has a website but no social media. Partial need. |
-| **F** | Weak Site | Website exists but low quality (low score). |
-| **G** | Has Site (no score) | Website exists, unclassified. |
-| **H** | Feature Gap | Has a site but missing key features (booking, etc.). |
+| **B** | Facebook-Only | Only Facebook/Instagram presence. |
+| **H** | Feature Gap | Has a site but missing key features (booking, contact, etc.). |
 | **I** | Strong Site | Full web presence. **Lowest priority.** |
 
 Sort by `lead_score` (descending) to prioritize: higher score = more likely to convert.
@@ -221,11 +238,11 @@ Sort by `lead_score` (descending) to prioritize: higher score = more likely to c
 - Don't run more than 100 searches per session
 - Use a VPN or run from a different IP if you get persistent CAPTCHAs
 
-### Website extraction shows "no site" for every business
-Some categories genuinely have no websites (that's why we're looking for them). For Italian hospitality, the scraper attempts to click through to the place page — but Google Maps may block this in automated browsers. **Set up the Places API key** for reliable phone/website detection.
+### "No site" for every business
+Some categories genuinely have no websites (that's why you're looking for them). For Italian hospitality, the Places API is very reliable. **Set up the API key.**
 
 ### Phone numbers are all empty
-Same root cause — phone numbers are hidden in the same place as websites. The Places API (`GOOGLE_PLACES_API_KEY`) fills both fields reliably.
+Same root cause — phone numbers are hidden in the same places as websites. The Places API fills both. **Set up the API key.**
 
 ### Browser crashes after many searches (EPIPE error)
 This is a Playwright memory issue for very long sessions. Workaround:
@@ -235,15 +252,6 @@ python main.py --city "Torino, TO" --category "Bar"
 python main.py --city "Torino, TO" --category "Ristorante"
 # ... etc
 ```
-
-### I want to test with US data
-Change locale settings in `config.yaml`:
-```yaml
-scraper:
-  locale: "en-US"
-  timezone: "America/Chicago"
-```
-Or just target US cities in your config.
 
 ### Dashboard doesn't show data
 - Make sure you dragged the CSV onto the page (not opened it)
@@ -259,7 +267,7 @@ clientScraper/
 ├── main.py              # CLI entry point
 ├── scraper.py           # Google Maps automation (Playwright)
 ├── scorer.py            # Lead scoring engine
-├── dashboard.html       # CSV visualizer (self-contained)
+├── dashboard.html       # CSV visualizer (self-contained, zero dependencies)
 ├── config.yaml          # Your configuration
 ├── config.example.yaml  # Documented template
 ├── README.md            # This file
